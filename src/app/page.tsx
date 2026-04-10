@@ -4,6 +4,9 @@ import { useState, useRef, useEffect } from "react";
 import styles from "./page.module.css";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { auth, db } from "@/lib/firebase";
+import { onAuthStateChanged, signOut } from "firebase/auth";
+import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 
 type Message = {
   role: "user" | "assistant";
@@ -16,12 +19,18 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean | null>(null);
+  const [isGuest, setIsGuest] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
   useEffect(() => {
-    const loggedIn = localStorage.getItem("isLoggedIn") === "true";
-    setIsLoggedIn(loggedIn);
+    const guest = sessionStorage.getItem("isGuest") === "true";
+    setIsGuest(guest);
+
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setIsLoggedIn(!!user);
+    });
+    return () => unsubscribe();
   }, []);
 
   const scrollToBottom = () => {
@@ -29,10 +38,8 @@ export default function Home() {
   };
 
   useEffect(() => {
-    if (isLoggedIn) {
-      scrollToBottom();
-    }
-  }, [messages, isLoading, isLoggedIn]);
+    scrollToBottom();
+  }, [messages, isLoading]);
 
   const handleSendMessage = async () => {
     if (!input.trim() || isLoading) return;
@@ -65,15 +72,46 @@ export default function Home() {
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("isLoggedIn");
-    setIsLoggedIn(false);
+  const handleLogout = async () => {
+    if (isGuest) {
+      sessionStorage.removeItem("isGuest");
+      setIsGuest(false);
+    } else {
+      await signOut(auth);
+    }
     setMessages([]);
+  };
+
+  const saveChatToFirestore = async (msgs: Message[]) => {
+    if (msgs.length === 0) return;
+    try {
+      const user = auth.currentUser;
+      const collectionPath = user
+        ? `users/${user.uid}/chats`
+        : "guests/anonymous/chats";
+      await addDoc(collection(db, collectionPath), {
+        messages: msgs,
+        createdAt: serverTimestamp(),
+        title: msgs[0]?.content?.slice(0, 60) ?? "Chat",
+      });
+    } catch (err) {
+      console.error("Failed to save chat:", err);
+    }
+  };
+
+  const handleNewChat = () => {
+    if (messages.length > 0) {
+      const confirmed = window.confirm("Start a new chat? This will clear the current conversation.");
+      if (!confirmed) return;
+      saveChatToFirestore(messages);
+    }
+    setMessages([]);
+    setInput("");
   };
 
   if (isLoggedIn === null) return null; // Avoid flicker
 
-  if (!isLoggedIn) {
+  if (!isLoggedIn && !isGuest) {
     return (
       <main className={styles.main}>
         <div className={styles.landingCard}>
@@ -100,7 +138,15 @@ export default function Home() {
             <h1 className={styles.titleSmall}>
               Ask <span className={styles.gradientText}>Anything</span>
             </h1>
-            <button className={styles.logoutBtn} onClick={handleLogout}>Logout</button>
+            <div className={styles.headerActions}>
+              <button className={styles.newChatBtn} onClick={handleNewChat} title="New Chat">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 5v14M5 12h14"/>
+                </svg>
+                New Chat
+              </button>
+              <button className={styles.logoutBtn} onClick={handleLogout}>Logout</button>
+            </div>
           </div>
           <p className={styles.subtitleSmall}>Chat with your digital companion.</p>
         </div>

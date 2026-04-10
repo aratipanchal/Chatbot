@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import styles from "./login.module.css";
 import Link from "next/link";
+import { auth } from "@/lib/firebase";
+import { signInWithEmailAndPassword } from "firebase/auth";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -17,12 +19,26 @@ export default function Login() {
     setIsLoading(true);
     setError("");
 
-    // Simulate login logic
-    setTimeout(() => {
-      localStorage.setItem("isLoggedIn", "true");
-      router.push("/"); // Back to the chat dashboard
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      router.push("/");
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code;
+      if (code === "auth/user-not-found" || code === "auth/wrong-password" || code === "auth/invalid-credential") {
+        setError("Invalid email or password. Please try again.");
+      } else if (code === "auth/too-many-requests") {
+        setError("Too many failed attempts. Please try again later.");
+      } else {
+        setError("Login failed. Please check your credentials.");
+      }
+    } finally {
       setIsLoading(false);
-    }, 1000);
+    }
+  };
+
+  const handleSkip = () => {
+    sessionStorage.setItem("isGuest", "true");
+    router.push("/");
   };
 
   return (
@@ -67,9 +83,17 @@ export default function Login() {
 
         <div className={styles.footer}>
           <p>
-            Don't have an account? <Link href="/signup" className={styles.link}>Sign Up</Link>
+            Don&apos;t have an account? <Link href="/signup" className={styles.link}>Sign Up</Link>
           </p>
         </div>
+
+        <div className={styles.divider}>
+          <span>or</span>
+        </div>
+
+        <button className={styles.skipButton} onClick={handleSkip}>
+          Continue as Guest
+        </button>
       </div>
     </main>
   );
